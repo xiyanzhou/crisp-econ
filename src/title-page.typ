@@ -1,365 +1,189 @@
-#let fn-symbols = ("*", "†", "‡", "§", "¶", "‖", "**", "††", "‡‡")
+#let present(value) = (
+  value != none
+    and value != []
+    and (
+      type(value) != str or value.trim() != ""
+    )
+)
 
-#let get-fn-symbol(index) = fn-symbols.at(calc.rem(index, fn-symbols.len()))
-
-#let is-non-empty(val) = val != none and val != "" and val != []
-
-#let normalize-list(val) = {
-  if val == none {
-    ()
-  } else if type(val) == array {
-    val.filter(item => is-non-empty(item))
-  } else if is-non-empty(val) {
-    (val,)
-  } else {
-    ()
-  }
+#let items(value) = {
+  let values = if type(value) == array { value } else { (value,) }
+  values.filter(present)
 }
 
-#let format-affiliation(aff) = {
-  if type(aff) == dictionary {
-    let dept = aff.at("department", default: none)
-    let org = aff.at("name", default: none)
-    if is-non-empty(dept) and is-non-empty(org) {
-      [#dept, #org]
-    } else if is-non-empty(dept) {
-      [#dept]
-    } else if is-non-empty(org) {
-      [#org]
+#let plain-name(value) = {
+  if type(value) == str {
+    value
+  } else if type(value) == content {
+    if value.func() == [ ].func() or value.func() == linebreak {
+      " "
+    } else if value.has("text") {
+      value.text
+    } else if value.has("body") {
+      plain-name(value.body)
+    } else if value.has("children") {
+      value.children.map(plain-name).join("")
     } else {
-      none
+      ""
     }
-  } else if is-non-empty(aff) {
-    [#aff]
   } else {
-    none
+    ""
   }
 }
 
-#let build-author-block(author, sym-mark) = {
-  let name = author.at("name", default: "")
-  let raw-affs = author.at("affiliations", default: author.at("affiliation", default: ()))
-  let aff-list = if type(raw-affs) == array {
-    raw-affs
-  } else if raw-affs == none {
-    ()
-  } else {
-    (raw-affs,)
-  }
-  let lines = ()
-  let name-line = if sym-mark != none {
-    [#name#text(size: 7.970pt, baseline: -4.34pt)[#sym-mark]]
-  } else {
-    [#name]
-  }
-  lines.push(name-line)
-  for aff in aff-list {
-    let formatted = format-affiliation(aff)
-    if formatted != none {
-      lines.push(formatted)
-    }
-  }
-  align(center, lines.join(linebreak()))
-}
-
-#let chunk-authors(items) = {
-  let count = items.len()
-  if count == 0 {
-    ()
-  } else if count <= 3 {
-    (items,)
-  } else if count == 4 {
-    (items.slice(0, 2), items.slice(2, 4))
-  } else {
-    let rows = ()
-    let idx = 0
-    while idx < count {
-      let stop = calc.min(idx + 3, count)
-      rows.push(items.slice(idx, stop))
-      idx = stop
-    }
-    rows
-  }
-}
-
-#let render-horizontal-authors(blocks) = {
-  let rows = chunk-authors(blocks)
-  layout(avail => {
-    for (row-idx, row) in rows.enumerate() {
-      if row-idx > 0 {
-        v(13.948pt)
+#let normalize-authors(authors) = {
+  items(authors)
+    .map(author => {
+      if type(author) != dictionary {
+        author = (name: author)
       }
-      let n = row.len()
-      let natural-sum = 0pt
-      for item in row {
-        natural-sum += measure(item).width
-      }
-      let wide-gutter = 40pt
-      let tight-gutter = 18pt
-      if n == 1 {
-        align(center, row.first())
-      } else if natural-sum + (n - 1) * wide-gutter <= avail.width {
-        align(
-          center,
-          grid(
-            columns: (auto,) * n,
-            column-gutter: wide-gutter,
-            align: top + center,
-            ..row,
-          ),
-        )
-      } else if natural-sum + (n - 1) * tight-gutter <= avail.width {
-        align(
-          center,
-          grid(
-            columns: (auto,) * n,
-            column-gutter: tight-gutter,
-            align: top + center,
-            ..row,
-          ),
-        )
-      } else {
-        grid(
-          columns: (1fr,) * n,
-          column-gutter: tight-gutter,
-          align: top + center,
-          ..row,
-        )
+      let affiliations = author.at("affiliations", default: author.at("affiliation", default: ()))
+      (
+        name: author.at("name", default: none),
+        affiliations: items(affiliations)
+          .map(aff => {
+            if type(aff) == dictionary {
+              items((aff.at("department", default: none), aff.at("name", default: none))).join([, ])
+            } else {
+              aff
+            }
+          })
+          .filter(present),
+        note: author.at("note", default: author.at("acknowledgements", default: none)),
+      )
+    })
+    .filter(author => present(author.name))
+}
+
+#let author-grid(authors, vertical: false) = {
+  let remaining = authors
+  while remaining.len() > 0 {
+    // Split the last four names evenly instead of leaving one on its own.
+    let n = if vertical {
+      1
+    } else if remaining.len() == 4 {
+      2
+    } else {
+      calc.min(3, remaining.len())
+    }
+    let row = remaining.slice(0, n)
+    remaining = remaining.slice(n)
+    grid(
+      columns: (1fr,) * n,
+      column-gutter: 1.2em,
+      align: center + top,
+      ..row.map(author => {
+        set par(leading: 0.42em)
+        text(size: 1.16em)[#author.name#if present(author.note) { footnote(author.note) }]
+        if author.affiliations.len() > 0 {
+          v(0.45em)
+          text(size: 0.96em)[#author.affiliations.join(linebreak())]
+        }
+      }),
+    )
+    if remaining.len() > 0 { v(1.4em) }
+  }
+}
+
+// Center long titles in the narrowest column that preserves their line count.
+#let balanced-title(body) = layout(area => {
+  let width = area.width
+  let height = measure(body, width: width).height
+  if measure(body).width > width {
+    for ratio in (55%, 62%, 69%, 76%, 83%, 90%, 97%) {
+      if measure(body, width: ratio * width).height <= height {
+        width *= ratio
+        break
       }
     }
-  })
-}
-
-#let render-vertical-authors(blocks) = {
-  for (idx, item) in blocks.enumerate() {
-    if idx > 0 {
-      v(13.948pt)
-    }
-    align(center, item)
   }
-}
+  align(center, block(width: width, align(center, body)))
+})
 
-#let render-title-page(
-  title: none,
-  title-footnote: none,
-  authors: (),
-  author-format: "horizontal",
-  date: none,
-  date-prefix: "Last updated ",
-  article-url: none,
-  article-url-label: "Link to Latest version",
-  abstract: none,
-  keywords: (),
-  jel-codes: (),
-  blinded: false,
+#let front-matter(
+  title,
+  title-footnote,
+  authors,
+  author-format,
+  date,
+  date-prefix,
+  article-url,
+  article-url-label,
+  abstract,
+  keywords,
+  jel-codes,
+  separate: true,
+  abstract-leading: 0.81em,
 ) = {
-  let kw-items = normalize-list(keywords)
-  let jel-items = normalize-list(jel-codes)
-  let has-content = (
-    is-non-empty(title)
-      or (not blinded and authors.len() > 0)
-      or is-non-empty(abstract)
-      or kw-items.len() > 0
-      or jel-items.len() > 0
-  )
-  if not has-content {
-    return none
+  let keywords = items(keywords)
+  let codes = items(jel-codes)
+  let compact = authors.len() >= 5 or (author-format == "vertical" and authors.len() >= 3)
+  set par(first-line-indent: 0pt, justify: false, leading: 0.55em, spacing: 0.55em)
+  set footnote(numbering: "*")
+  if separate { v(0.2fr) }
+  if present(title) {
+    block(
+      width: 100%,
+      above: 0pt,
+      below: 0pt,
+      inset: (
+        top: if separate { 1em } else { 0pt },
+        x: if separate and not compact { 4% } else { 0pt },
+      ),
+      {
+        set text(size: if separate and not compact { 2em } else { 1.6em }, hyphenate: false)
+        set par(leading: 0.48em, linebreaks: "optimized")
+        balanced-title[#title#if present(title-footnote) { footnote(title-footnote) }]
+      },
+    )
   }
-
-  let footnotes = ()
-  let title-sym = none
-  let author-blocks = ()
-
-  if not blinded {
-    if is-non-empty(title-footnote) {
-      title-sym = get-fn-symbol(footnotes.len())
-      footnotes.push((sym: title-sym, body: title-footnote))
-    }
-    for author in authors {
-      let note = author.at("note", default: author.at("acknowledgements", default: none))
-      let sym-mark = none
-      if is-non-empty(note) {
-        sym-mark = get-fn-symbol(footnotes.len())
-        footnotes.push((sym: sym-mark, body: note))
-      }
-      author-blocks.push(build-author-block(author, sym-mark))
-    }
+  if authors.len() > 0 {
+    block(
+      width: 100%,
+      above: if compact { 1.4em } else { 2.4em },
+      below: 0pt,
+      author-grid(authors, vertical: author-format == "vertical"),
+    )
   }
-
-  let resolved-date = if date == auto {
-    datetime.today().display("[month repr:long] [day padding:none], [year]")
-  } else {
-    date
+  let date = if date == auto { datetime.today() } else { date }
+  if type(date) == datetime { date = date.display("[month repr:long] [day padding:none], [year]") }
+  let details = ()
+  if present(date) { details.push([#date-prefix#date]) }
+  if present(article-url) { details.push(link(article-url, article-url-label)) }
+  if details.len() > 0 {
+    block(
+      width: 100%,
+      above: if compact { 1em } else { 1.8em },
+      below: 0pt,
+      align(center, details.join([#h(0.6em)·#h(0.6em)])),
+    )
   }
-
-  // Title page uses LaTeX single spacing (\spacingset{1}) regardless of body line-spacing.
-  {
-    set par(first-line-indent: 0pt, justify: false)
-
-    // Paper title (17.215pt Regular, centered)
-    if is-non-empty(title) {
-      let top-offset = if blinded { 0.48pt } else { 42.782pt }
-      block(
-        width: 100%,
-        above: 0pt,
-        below: 0pt,
-        inset: (top: top-offset),
-        {
-          set text(size: 17.215pt, weight: "regular")
-          set par(leading: 10.005pt, spacing: 10.005pt, first-line-indent: 0pt, justify: false)
-          let title-mark = if title-sym != none {
-            text(size: 11.955pt, baseline: -3.14pt)[#title-sym]
-          } else {
-            []
-          }
-          align(center)[#title#title-mark]
-        },
-      )
-    }
-
-    // Authors, Article URL, and Date (suppressed in blinded mode)
-    if not blinded {
-      if author-blocks.len() > 0 {
-        block(
-          width: 100%,
-          above: 28.753pt,
-          below: 0pt,
-          {
-            set text(size: 11.955pt, weight: "regular")
-            set par(leading: 5.675pt, spacing: 5.675pt, first-line-indent: 0pt, justify: false)
-            if author-format == "vertical" {
-              render-vertical-authors(author-blocks)
-            } else {
-              render-horizontal-authors(author-blocks)
-            }
-          },
-        )
-      }
-
-      if is-non-empty(article-url) {
-        block(
-          width: 100%,
-          above: 16.466pt,
-          below: 0pt,
-          {
-            set text(size: 11.955pt, weight: "regular")
-            set par(leading: 5.675pt, spacing: 5.675pt, first-line-indent: 0pt, justify: false)
-            align(center, link(article-url)[#article-url-label])
-          },
-        )
-      }
-
-      if is-non-empty(resolved-date) {
-        let date-gap = if is-non-empty(article-url) { 17.231pt } else { 16.466pt }
-        block(
-          width: 100%,
-          above: date-gap,
-          below: 0pt,
-          {
-            set text(size: 11.955pt, weight: "regular")
-            set par(leading: 5.675pt, spacing: 5.675pt, first-line-indent: 0pt, justify: false)
-            let date-content = if is-non-empty(date-prefix) {
-              [#date-prefix#resolved-date]
-            } else {
-              [#resolved-date]
-            }
-            align(center, date-content)
-          },
-        )
-      }
-    }
-
-    // Abstract (9.963pt Bold centered heading + 9.963pt justified body inset 27.273pt L/R
-    // with 14.944pt extra first-line indent matching LaTeX quotation environment)
-    if is-non-empty(abstract) {
-      let abs-above = if blinded { 69.03pt } else { 69.355pt }
-      block(
-        width: 100%,
-        above: abs-above,
-        below: 0pt,
-        {
-          set text(size: 9.963pt, weight: "bold")
-          set par(first-line-indent: 0pt, justify: false)
-          align(center)[Abstract]
-        },
-      )
-      block(
-        width: 100%,
-        above: 12.035pt,
-        below: 0pt,
-        inset: (x: 27.273pt),
-        {
-          set text(size: 9.963pt, weight: "regular")
-          set par(
-            justify: true,
-            leading: 5.061pt,
-            spacing: 5.061pt,
-            first-line-indent: (amount: 14.944pt, all: true),
+  if present(abstract) or keywords.len() > 0 or codes.len() > 0 {
+    if separate { v(0.25fr) }
+    block(
+      width: 100%,
+      above: 1.7em,
+      below: 0pt,
+      inset: (x: if separate and not compact { 3em } else { 0pt }),
+      {
+        if present(abstract) {
+          block(
+            width: 100%,
+            above: 0pt,
+            below: 0.9em,
+            sticky: true,
+            align(center, text(weight: "bold")[Abstract]),
           )
-          abstract
-          parbreak()
-        },
-      )
-    }
-
-    // Keywords (flush-left 10.909pt, italic label)
-    if kw-items.len() > 0 {
-      block(
-        width: 100%,
-        above: 26.922pt,
-        below: 0pt,
-        {
-          set text(size: 10.909pt, weight: "regular")
-          set par(justify: true, leading: 6.0pt, spacing: 6.0pt, first-line-indent: 0pt)
-          [#emph[Keywords:] #kw-items.join([, ])]
-        },
-      )
-    }
-
-    // Optional JEL Codes (hidden when empty)
-    if jel-items.len() > 0 {
-      let jel-above = if kw-items.len() > 0 { 6.0pt } else { 26.922pt }
-      block(
-        width: 100%,
-        above: jel-above,
-        below: 0pt,
-        {
-          set text(size: 10.909pt, weight: "regular")
-          set par(justify: true, leading: 6.0pt, spacing: 6.0pt, first-line-indent: 0pt)
-          [#emph[JEL Codes:] #jel-items.join([, ])]
-        },
-      )
-    }
-
-    // Bottom-aligned title & author footnotes resting on the 1in bottom margin
-    if not blinded and footnotes.len() > 0 {
-      v(1fr)
-      block(
-        width: 100%,
-        above: 0pt,
-        below: 0pt,
-        {
-          set text(size: 8.966pt, weight: "regular")
-          set par(
-            justify: true,
-            leading: 4.754pt,
-            spacing: 5.010pt,
-            first-line-indent: 0pt,
-            hanging-indent: 0pt,
-          )
-          block(above: 0pt, below: 4.256pt, line(length: 40%, stroke: 0.398pt + black))
-          for item in footnotes {
-            let mark-raise = if item.sym == "*" { -2.255pt } else { -3.5pt }
-            let mark = box(
-              width: 16.139pt,
-              align(right, text(size: 5.978pt, baseline: mark-raise)[#item.sym]),
-            )
-            par(first-line-indent: 0pt, hanging-indent: 0pt)[#mark#item.body]
-          }
-        },
-      )
-    }
+          par(justify: true, leading: if compact { 0.56em } else { abstract-leading }, abstract)
+        }
+        if keywords.len() > 0 or codes.len() > 0 {
+          block(above: 1.5em, below: 0pt, breakable: false, {
+            if keywords.len() > 0 { par[_Keywords:_ #keywords.join([, ])] }
+            if codes.len() > 0 { par[_JEL codes:_ #codes.join([, ])] }
+          })
+        }
+      },
+    )
   }
-
-  pagebreak()
+  if separate { v(1fr) }
 }
